@@ -1,0 +1,258 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ASCII Planet</title>
+<style>
+  /* The three ink colors are read by the script, so the palette lives here. */
+  :root {
+    --paper: #f5f5f3;
+    --ink: #2a2c2f;
+    --mid: #b3b7ba;
+    --hot: #d0654b;
+  }
+  body { margin: 0; background: var(--paper); }
+  canvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100svh;
+    display: block;
+    image-rendering: pixelated;
+    touch-action: none;
+  }
+</style>
+</head>
+<body>
+<canvas aria-hidden="true"></canvas>
+
+<script type="module">
+// A striped planet drawn as ordered-dither dots, in the style of melon.surf's hero.
+// One fragment shader shades a sphere at a fraction of the screen resolution, then
+// thresholds the brightness against a Bayer matrix. The browser scales the small
+// canvas back up unsmoothed, which turns every texel into a crisp square dot.
+
+const VERTEX = `
+attribute vec2 corner;
+void main() { gl_Position = vec4(corner, 0., 1.); }
+`
+
+const FRAGMENT = `
+precision highp float;
+
+uniform vec2 uRes;      // canvas size in dots
+uniform float uTime;    // seconds
+uniform vec3 uPlanet;   // xy centre, z radius. Units of canvas height, origin at the canvas centre
+uniform vec2 uSpin;     // x spin around the planet's own axis, y axial tilt toward the viewer
+uniform vec3 uPointer;  // xy position in planet units, z presence (0 away, 1 hovering)
+uniform float uReveal;  // 0..1 intro fade
+uniform vec3 uInk, uMid, uHot;
+
+float hash(vec2 p) {
+  p = fract(p * vec2(127.1, 311.7));
+  p += dot(p, p + 34.56);
+  return fract(p.x * p.y);
+}
+
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p);
+  vec2 u = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x),
+             mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y);
+}
+
+float fbm(vec2 p) {
+  float sum = 0., amp = .5;
+  for (int i = 0; i < 5; i++) {
+    sum += amp * noise(p);
+    p = mat2(1.6, 1.2, -1.2, 1.6) * p;
+    amp *= .5;
+  }
+  return sum;
+}
+
+// 8x8 Bayer threshold in [0, 1), built recursively from the 2x2 pattern.
+float bayer2(vec2 a) { a = floor(a); return fract(a.x / 2. + a.y * a.y * .75); }
+float bayer4(vec2 a) { return bayer2(.5 * a) * .25 + bayer2(a); }
+float bayer8(vec2 a) { return bayer4(.5 * a) * .25 + bayer2(a); }
+
+// Maps a view-space normal onto the planet's surface: spin around the vertical, then tilt.
+vec3 toSurface(vec3 n) {
+  float cs = cos(uSpin.x), ss = sin(uSpin.x);
+  n = vec3(cs * n.x + ss * n.z, n.y, cs * n.z - ss * n.x);
+  float ct = cos(uSpin.y), st = sin(uSpin.y);
+  return vec3(n.x, ct * n.y - st * n.z, st * n.y + ct * n.z);
+}
+
+void main() {
+  vec2 cell = gl_FragCoord.xy;
+  vec2 p = (cell - .5 * uRes) / uRes.y;
+  vec2 d = p - uPlanet.xy;
+  float R = uPlanet.z;
+  float dist = length(d);
+  bool onPlanet = dist < R;
+
+  vec2 toPointer = p - uPointer.xy;
+  float glow = exp(-dot(toPointer, toPointer) / (R * R * .05)) * uPointer.z;
+
+  // "ink" is how densely this spot gets dotted, "hot" is the accent color on top.
+  float ink = pow(fbm(p * 2.4 + uTime * vec2(.015, -.01)), 3.2) * .24; // drifting dust
+  float hot = 0.;
+
+  if (onPlanet) {
+    vec3 n = vec3(d, sqrt(R * R - dist * dist)) / R;
+    vec3 s = toSurface(n);
+    float lon = atan(s.z, s.x), lat = asin(clamp(s.y, -1., 1.));
+
+    // Rind stripes run pole to pole, bent sideways by noise so they read as hand drawn.
+    float wobble = sin(lat * 7. + fbm(vec2(lon * 2., lat * 5.)) * 4.) * .16;
+    float stripe = smoothstep(.1, .75, abs(sin((lon + wobble) * 6.)));
+    float grain = fbm(vec2(lon * 14., lat * 22.));
+
+    // The light leans toward the pointer while it hovers.
+    vec3 pointerLight = vec3((uPointer.xy - uPlanet.xy) / R * 1.2, 1.1);
+    vec3 light = normalize(mix(vec3(-.5, .62, .6), pointerLight, uPointer.z * .85));
+    float diffuse = max(dot(n, light), 0.);
+    float rim = pow(1. - n.z, 2.6);
+    ink = diffuse * mix(.3, 1., stripe) * (.82 + .3 * grain) + rim * .38 + .03 + glow * .35;
+
+    vec3 halfway = normalize(light + vec3(0, 0, 1));
+    hot = pow(max(dot(n, halfway), 0.), 90.) * .85 + glow * .25 * stripe;
+  } else {
+    ink += .4 * exp(-11. * (dist - R) / R); // halo hugging the limb
+    ink += glow * .18;
+  }
+
+  // Orbit ring: a circle squashed into an ellipse, hidden where it passes behind the planet.
+  float ring = abs(length(d * vec2(1., 3.4)) - R * 1.5);
+  float inFront = (d.y < 0. || !onPlanet) ? 1. : 0.;
+  ink = max(ink, smoothstep(R * .018, 0., ring) * .8 * inFront);
+
+  ink = max(ink * uReveal - .035, 0.); // the offset keeps empty space free of stray dots
+  hot *= uReveal * uReveal;
+
+  // Transparent between dots, so the page background shows through.
+  vec4 color = vec4(0.);
+  if (ink > bayer8(cell)) color = vec4(ink > .55 ? uInk : uMid, 1.);
+  if (hot > bayer8(cell + vec2(3., 5.))) color = vec4(uHot, 1.);
+  gl_FragColor = color;
+}
+`
+
+const BASE_RADIUS = 0.3 // share of the canvas height
+const BASE_TILT = 0.38
+const IDLE_SPIN = 0.0045 // radians per 60fps frame
+const INTRO_MS = 1100
+
+const canvas = document.querySelector('canvas')
+const gl = canvas.getContext('webgl', { antialias: false, alpha: true })
+if (!gl) throw new Error('WebGL is not available')
+
+function compile(type, source) {
+  const shader = gl.createShader(type)
+  gl.shaderSource(shader, source)
+  gl.compileShader(shader)
+  if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(shader))
+  return shader
+}
+
+const program = gl.createProgram()
+gl.attachShader(program, compile(gl.VERTEX_SHADER, VERTEX))
+gl.attachShader(program, compile(gl.FRAGMENT_SHADER, FRAGMENT))
+gl.linkProgram(program)
+gl.useProgram(program)
+
+// One oversized triangle covers the whole viewport.
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer())
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW)
+const corner = gl.getAttribLocation(program, 'corner')
+gl.enableVertexAttribArray(corner)
+gl.vertexAttribPointer(corner, 2, gl.FLOAT, false, 0, 0)
+
+const uniform = (name) => gl.getUniformLocation(program, name)
+const u = {
+  res: uniform('uRes'),
+  time: uniform('uTime'),
+  planet: uniform('uPlanet'),
+  spin: uniform('uSpin'),
+  pointer: uniform('uPointer'),
+  reveal: uniform('uReveal'),
+}
+
+const css = getComputedStyle(document.documentElement)
+for (const name of ['ink', 'mid', 'hot']) {
+  const hex = parseInt(css.getPropertyValue(`--${name}`).trim().slice(1), 16)
+  const location = uniform(`u${name[0].toUpperCase()}${name.slice(1)}`)
+  gl.uniform3f(location, (hex >> 16) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255)
+}
+
+// Each dot spans 2 CSS px on dense screens and 3 elsewhere, so it stays a visible square.
+function resize() {
+  const dotSize = devicePixelRatio >= 2 ? 2 : 3
+  canvas.width = Math.max(1, Math.round(canvas.clientWidth / dotSize))
+  canvas.height = Math.max(1, Math.round(canvas.clientHeight / dotSize))
+  gl.viewport(0, 0, canvas.width, canvas.height)
+}
+new ResizeObserver(resize).observe(canvas)
+resize()
+
+// Pointer state in planet units. The plain fields ease toward their targets every frame.
+const pointer = { x: 0, y: 0, on: 0, targetX: 0, targetY: 0, targetOn: 0, lastClientX: null }
+let push = 0 // extra spin from moving or dragging the pointer sideways
+
+window.addEventListener('pointermove', (event) => {
+  const { clientWidth: width, clientHeight: height } = canvas
+  pointer.targetX = (event.clientX - width / 2) / height
+  pointer.targetY = -(event.clientY - height / 2) / height
+  pointer.targetOn = 1
+  if (pointer.lastClientX !== null) {
+    push += (event.clientX - pointer.lastClientX) * (event.buttons ? 0.0035 : 0.0009)
+  }
+  pointer.lastClientX = event.clientX
+}, { passive: true })
+
+document.addEventListener('pointerleave', () => {
+  pointer.targetOn = 0
+  pointer.lastClientX = null
+})
+
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+const start = performance.now()
+let spin = 0.6
+let tilt = BASE_TILT
+let previous = start
+
+function frame(now) {
+  const step = Math.min(2, (now - previous) / 16.7) // 1 at 60fps
+  previous = now
+
+  const intro = still ? 1 : Math.min(1, (now - start) / INTRO_MS)
+  const reveal = 1 - (1 - intro) ** 3
+
+  pointer.x += (pointer.targetX - pointer.x) * 0.12 * step
+  pointer.y += (pointer.targetY - pointer.y) * 0.12 * step
+  pointer.on += (pointer.targetOn - pointer.on) * 0.06 * step
+
+  // Shrink the planet on portrait screens so its ring still fits the width.
+  const radius = BASE_RADIUS * Math.min(1, canvas.width / canvas.height)
+
+  push = Math.max(-0.12, Math.min(0.12, push * 0.94 ** step))
+  if (!still) spin += (IDLE_SPIN + push + (1 - reveal) * 0.05) * step
+  const lean = pointer.on * Math.max(-1, Math.min(1, pointer.y / radius))
+  tilt += (BASE_TILT - lean * 0.35 - tilt) * 0.05 * step
+
+  gl.uniform2f(u.res, canvas.width, canvas.height)
+  gl.uniform1f(u.time, still ? 0 : (now - start) / 1000)
+  gl.uniform3f(u.planet, 0, 0, radius * (0.88 + 0.12 * reveal))
+  gl.uniform2f(u.spin, spin, tilt)
+  gl.uniform3f(u.pointer, pointer.x, pointer.y, pointer.on)
+  gl.uniform1f(u.reveal, reveal)
+  gl.drawArrays(gl.TRIANGLES, 0, 3)
+
+  requestAnimationFrame(frame)
+}
+requestAnimationFrame(frame)
+</script>
+</body>
+</html>
