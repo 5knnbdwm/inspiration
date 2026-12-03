@@ -5,12 +5,14 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ASCII Planet</title>
 <style>
-  /* The three ink colors are read by the script, so the palette lives here. */
+  /* The ink colors are read by the script, so the palette lives here. */
   :root {
     --paper: #f5f5f3;
-    --ink: #2a2c2f;
-    --mid: #b3b7ba;
-    --hot: #d0654b;
+    --ink: #2a2c2f;  /* orbit ring */
+    --mid: #b3b7ba;  /* dust */
+    --land: #2a2c2f;
+    --sea: #5b8fc4;  /* oceans and the atmosphere */
+    --hot: #d0654b;  /* sun glint */
   }
   body { margin: 0; background: var(--paper); }
   canvas {
@@ -27,8 +29,12 @@
 <body>
 <canvas aria-hidden="true"></canvas>
 
+<!-- Land mask: Natural Earth 1:110m land (public domain), equirectangular, 512x256,
+     white is land, north at the top, longitude -180 at the left edge. -->
+<img id="land-mask" hidden alt="" src="data:image/png;base64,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">
+
 <script type="module">
-// A striped planet drawn as ordered-dither dots, in the style of melon.surf's hero.
+// Earth drawn as ordered-dither dots, in the style of melon.surf's hero planet.
 // One fragment shader shades a sphere at a fraction of the screen resolution, then
 // thresholds the brightness against a Bayer matrix. The browser scales the small
 // canvas back up unsmoothed, which turns every texel into a crisp square dot.
@@ -44,10 +50,14 @@ precision highp float;
 uniform vec2 uRes;      // canvas size in dots
 uniform float uTime;    // seconds
 uniform vec3 uPlanet;   // xy centre, z radius. Units of canvas height, origin at the canvas centre
-uniform vec2 uSpin;     // x spin around the planet's own axis, y axial tilt toward the viewer
+uniform vec2 uSpin;     // x rotation around the poles, y how far the north pole leans toward the viewer
 uniform vec3 uPointer;  // xy position in planet units, z presence (0 away, 1 hovering)
 uniform float uReveal;  // 0..1 intro fade
-uniform vec3 uInk, uMid, uHot;
+uniform sampler2D uLandMask;
+uniform vec3 uInk, uMid, uLand, uSea, uHot;
+
+const float PI = 3.14159265;
+const float AXIS_LEAN = .41; // Earth's 23.4 degree axial tilt, drawn as a lean to the right
 
 float hash(vec2 p) {
   p = fract(p * vec2(127.1, 311.7));
@@ -77,12 +87,15 @@ float bayer2(vec2 a) { a = floor(a); return fract(a.x / 2. + a.y * a.y * .75); }
 float bayer4(vec2 a) { return bayer2(.5 * a) * .25 + bayer2(a); }
 float bayer8(vec2 a) { return bayer4(.5 * a) * .25 + bayer2(a); }
 
-// Maps a view-space normal onto the planet's surface: spin around the vertical, then tilt.
+// Maps a view-space normal to Earth coordinates (y through the north pole) by undoing the
+// sideways lean of the axis, then its lean toward the viewer, then the daily rotation.
 vec3 toSurface(vec3 n) {
-  float cs = cos(uSpin.x), ss = sin(uSpin.x);
-  n = vec3(cs * n.x + ss * n.z, n.y, cs * n.z - ss * n.x);
-  float ct = cos(uSpin.y), st = sin(uSpin.y);
-  return vec3(n.x, ct * n.y - st * n.z, st * n.y + ct * n.z);
+  float c = cos(AXIS_LEAN), s = sin(AXIS_LEAN);
+  n = vec3(c * n.x - s * n.y, s * n.x + c * n.y, n.z);
+  c = cos(uSpin.y); s = sin(uSpin.y);
+  n = vec3(n.x, c * n.y + s * n.z, c * n.z - s * n.y);
+  c = cos(uSpin.x); s = sin(uSpin.x);
+  return vec3(c * n.x - s * n.z, n.y, c * n.z + s * n.x);
 }
 
 void main() {
@@ -96,45 +109,55 @@ void main() {
   vec2 toPointer = p - uPointer.xy;
   float glow = exp(-dot(toPointer, toPointer) / (R * R * .05)) * uPointer.z;
 
-  // "ink" is how densely this spot gets dotted, "hot" is the accent color on top.
+  // "ink" is how densely this spot gets dotted, "tone" the color of those dots,
+  // and "hot" the accent color on top.
   float ink = pow(fbm(p * 2.4 + uTime * vec2(.015, -.01)), 3.2) * .24; // drifting dust
+  vec3 tone = uMid;
   float hot = 0.;
 
   if (onPlanet) {
     vec3 n = vec3(d, sqrt(R * R - dist * dist)) / R;
     vec3 s = toSurface(n);
-    float lon = atan(s.z, s.x), lat = asin(clamp(s.y, -1., 1.));
+    float lon = atan(s.x, s.z), lat = asin(clamp(s.y, -1., 1.));
 
-    // Rind stripes run pole to pole, bent sideways by noise so they read as hand drawn.
-    float wobble = sin(lat * 7. + fbm(vec2(lon * 2., lat * 5.)) * 4.) * .16;
-    float stripe = smoothstep(.1, .75, abs(sin((lon + wobble) * 6.)));
-    float grain = fbm(vec2(lon * 14., lat * 22.));
+    float land = smoothstep(.35, .65, texture2D(uLandMask, vec2(lon / (2. * PI) + .5, .5 - lat / PI)).r);
+    float grain = fbm(s.xy * 7. + s.z * 4.);
+    // Ice covers land past the polar circles and everything near the north pole.
+    float cold = abs(lat) + (grain - .5) * .2;
+    float ice = max(land * smoothstep(1.08, 1.18, cold), smoothstep(1.38, 1.46, cold));
 
     // The light leans toward the pointer while it hovers.
     vec3 pointerLight = vec3((uPointer.xy - uPlanet.xy) / R * 1.2, 1.1);
     vec3 light = normalize(mix(vec3(-.5, .62, .6), pointerLight, uPointer.z * .85));
     float diffuse = max(dot(n, light), 0.);
     float rim = pow(1. - n.z, 2.6);
-    ink = diffuse * mix(.3, 1., stripe) * (.82 + .3 * grain) + rim * .38 + .03 + glow * .35;
 
+    // Land is dotted solid, sea about half as densely, ice hardly at all.
+    float surface = mix(mix(.42, .82 + .3 * grain, land), .1, ice);
+    ink = diffuse * surface + rim * .38 + .03 + glow * .35;
+    tone = land > .5 && ice < .5 ? uLand : uSea;
+
+    // Only water glints.
     vec3 halfway = normalize(light + vec3(0, 0, 1));
-    hot = pow(max(dot(n, halfway), 0.), 90.) * .85 + glow * .25 * stripe;
+    hot = (pow(max(dot(n, halfway), 0.), 90.) * .85 + glow * .25) * (1. - land) - .01;
   } else {
-    ink += .4 * exp(-11. * (dist - R) / R); // halo hugging the limb
-    ink += glow * .18;
+    float halo = .4 * exp(-11. * (dist - R) / R); // atmosphere hugging the limb
+    if (halo > ink) tone = uSea;
+    ink += halo + glow * .18;
   }
 
   // Orbit ring: a circle squashed into an ellipse, hidden where it passes behind the planet.
   float ring = abs(length(d * vec2(1., 3.4)) - R * 1.5);
   float inFront = (d.y < 0. || !onPlanet) ? 1. : 0.;
-  ink = max(ink, smoothstep(R * .018, 0., ring) * .8 * inFront);
+  float ringInk = smoothstep(R * .018, 0., ring) * .8 * inFront;
+  if (ringInk > ink) { ink = ringInk; tone = uInk; }
 
   ink = max(ink * uReveal - .035, 0.); // the offset keeps empty space free of stray dots
   hot *= uReveal * uReveal;
 
   // Transparent between dots, so the page background shows through.
   vec4 color = vec4(0.);
-  if (ink > bayer8(cell)) color = vec4(ink > .55 ? uInk : uMid, 1.);
+  if (ink > bayer8(cell)) color = vec4(tone, 1.);
   if (hot > bayer8(cell + vec2(3., 5.))) color = vec4(uHot, 1.);
   gl_FragColor = color;
 }
@@ -142,6 +165,7 @@ void main() {
 
 const BASE_RADIUS = 0.3 // share of the canvas height
 const BASE_TILT = 0.38
+const START_SPIN = 0.3 // radians east of facing the prime meridian
 const IDLE_SPIN = 0.0045 // radians per 60fps frame
 const INTRO_MS = 1100
 
@@ -181,11 +205,20 @@ const u = {
 }
 
 const css = getComputedStyle(document.documentElement)
-for (const name of ['ink', 'mid', 'hot']) {
+for (const name of ['ink', 'mid', 'land', 'sea', 'hot']) {
   const hex = parseInt(css.getPropertyValue(`--${name}`).trim().slice(1), 16)
   const location = uniform(`u${name[0].toUpperCase()}${name.slice(1)}`)
   gl.uniform3f(location, (hex >> 16) / 255, ((hex >> 8) & 255) / 255, (hex & 255) / 255)
 }
+
+// The land mask sits on texture unit 0, which is where an unset sampler reads from.
+// It wraps east to west (the default) so the seam at 180 degrees filters cleanly.
+const landMask = document.querySelector('#land-mask')
+await landMask.decode()
+gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.LUMINANCE, gl.LUMINANCE, gl.UNSIGNED_BYTE, landMask)
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
 
 // Each dot spans 2 CSS px on dense screens and 3 elsewhere, so it stays a visible square.
 function resize() {
@@ -219,7 +252,7 @@ document.addEventListener('pointerleave', () => {
 
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches
 const start = performance.now()
-let spin = 0.6
+let spin = START_SPIN // grows eastward, the way Earth turns
 let tilt = BASE_TILT
 let previous = start
 
